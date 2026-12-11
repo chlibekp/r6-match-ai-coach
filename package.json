@@ -1,0 +1,20 @@
+{
+  "name": "r6-match-ai-coach",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "sst dev",
+    "deploy": "sst deploy --stage production",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build:web": "npm run build -w @r6coach/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "sst": "4.17.2",
+    "typescript": "^5.9.3"
+  }
+}

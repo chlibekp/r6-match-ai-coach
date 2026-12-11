@@ -1,0 +1,9 @@
+node_modules
+dist
+.sst
+.wrangler
+*.log
+.DS_Store
+sst-env.d.ts
+!packages/*/sst-env.d.ts
+samples/*.rec
