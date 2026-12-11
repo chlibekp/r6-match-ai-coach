@@ -5,7 +5,7 @@ export class EOFError extends Error {
   }
 }
 
-const decoder = new TextDecoder("utf-8", { fatal: false });
+const decoder = new TextDecoder("utf-8");
 
 /** Little-endian cursor over the decompressed replay stream. */
 export class ByteCursor {

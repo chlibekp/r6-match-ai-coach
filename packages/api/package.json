@@ -1,0 +1,16 @@
+{
+  "name": "@r6coach/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@r6coach/core": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0"
+  }
+}

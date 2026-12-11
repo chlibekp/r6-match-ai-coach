@@ -64,7 +64,10 @@ export function extractPawns(data: Uint8Array, limit = data.length): Pawn[] {
     if (!e) byEntity.set(entity, (e = { pawnVotes: 0, packets: [] }));
     if (mask === 0xfc) e.pawnVotes += 10;
     e.pawnVotes++;
-    e.packets.push({ at: p, x, y, z, yaw: 2 * Math.atan2(qz, qw) });
+    // Pawn forward axis is +Y: heading (angle from +X, counter-clockwise) = rotation + 90°.
+    let yaw = 2 * Math.atan2(qz, qw) + Math.PI / 2;
+    if (yaw > Math.PI) yaw -= 2 * Math.PI;
+    e.packets.push({ at: p, x, y, z, yaw });
   }
   const pawns: Pawn[] = [];
   for (const [entity, e] of byEntity) {
