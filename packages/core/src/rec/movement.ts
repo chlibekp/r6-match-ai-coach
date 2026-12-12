@@ -79,6 +79,42 @@ export function extractPawns(data: Uint8Array, limit = data.length): Pawn[] {
   return pawns.slice(0, 14);
 }
 
+const CREATE_MARKER = [0x62, 0x73, 0x85, 0xfe];
+
+/**
+ * Static map objects. The stream starts with one creation packet per replicated map actor
+ * (destructible wall panels, doors, windows, hatches, props): marker `62 73 85 FE`, entity id,
+ * position (3×f32) at +16 and a rotation quaternion at +28. They carry no class info, but
+ * they trace the building's walls floor by floor, which is enough to draw a floor plan.
+ * Returns flat [x, y, z, yaw, tilted] tuples (yaw in radians, tilted = 1 when not upright).
+ */
+export function extractMapObjects(data: Uint8Array, limit = Math.min(data.length, 8_000_000)): number[] {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const out: number[] = [];
+  const seen = new Set<string>();
+  for (const m of scanPatterns(data, [CREATE_MARKER], 0, limit)) {
+    const p = m.end;
+    if (p + 44 > data.length) break;
+    const x = dv.getFloat32(p + 16, true);
+    const y = dv.getFloat32(p + 20, true);
+    const z = dv.getFloat32(p + 24, true);
+    if (!(Math.abs(x) < 500 && Math.abs(y) < 500 && Math.abs(z) < 100)) continue;
+    const qx = dv.getFloat32(p + 28, true);
+    const qy = dv.getFloat32(p + 32, true);
+    const qz = dv.getFloat32(p + 36, true);
+    const qw = dv.getFloat32(p + 40, true);
+    if (!(Math.abs(qx * qx + qy * qy + qz * qz + qw * qw - 1) < 0.03)) continue;
+    const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const tilted = Math.abs(qx) > 0.03 || Math.abs(qy) > 0.03 ? 1 : 0;
+    const yaw = 2 * Math.atan2(qz, qw);
+    out.push(round2(x), round2(y), round2(z), Math.round(yaw * 1000) / 1000, tilted);
+  }
+  return out;
+}
+
+
 /** Offset → seconds mapping through monotonic anchors (piecewise linear). */
 export class TimeMap {
   private pts: [number, number][];

@@ -87,6 +87,8 @@ export interface RoundData {
   tracks: PlayerTrack[];
   /** Diagnostic info about how movement was reconstructed. */
   trackQuality: "none" | "inferred" | "identified";
+  /** Static map objects (walls, doors, windows…) as flat [x, y, z, yaw, tilted] tuples. Same for every round on a map. */
+  mapObjects?: number[];
 }
 
 export interface MatchData {
@@ -100,4 +102,6 @@ export interface MatchData {
   teamNames: [string, string];
   rounds: RoundData[];
   players: { key: string; username: string; teamIndex: 0 | 1 }[];
+  /** Static map objects shared by all rounds, see RoundData.mapObjects. */
+  mapObjects?: number[];
 }

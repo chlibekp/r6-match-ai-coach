@@ -2,7 +2,7 @@
 
 Upload Rainbow Six Siege match replays (`.rec` files or a whole `Match-…` folder), pick a player, and get:
 
-- **A 3D replay in the browser.** Every operator's path is rebuilt from the replay's movement packets and drawn on a "ghost map" made from where players actually walked. Kills, trades and the estimated objective are shown on a timeline.
+- **A 3D replay on a real floor plan.** Each floor's plan (outline, walls, doorways) is rebuilt from the map objects stored in the replay. Every operator's path is rebuilt from the replay's movement packets. You can switch between 3D and a top-down 2D plan, pick a floor, or let the view follow the floor you're on. Kills, trades and the estimated objective are shown on a timeline.
 - **Coaching stops.** Playback pauses at the moments that decided the player's rounds. The coach explains what went wrong, or what went right, and what to do differently.
 - **A skill rating.** The overall score is built from six skills: aim & gunfights, movement, game sense, teamplay & trading, survival and clutch. Each skill shows the metrics behind it. The report also includes a practice plan.
 - **An AI coach on Cloudflare Workers AI.** It rewrites every coaching stop for the specific situation and writes the match verdict. When the AI is unavailable, the built-in analysis is shown instead.
@@ -104,6 +104,17 @@ The movement packets carry no player name and no game time, so both are inferred
 
 This is a heuristic. When it can't build tracks for a round, the round is marked `trackQuality: "none"`. The kill-feed analysis still works for that round, but the 3D view has no paths.
 
+### Floor plans
+
+A replay begins with one creation packet for each replicated map object: destructible wall panels, doors, windows, hatches and props. There are about 1,800 per map, identical in every round. Each packet holds a position and a rotation but no object type. These objects sit on the building's walls, so `buildFloorPlan` (`packages/core/src/analysis/floorplan.ts`) builds the plan from them:
+
+- **Floors.** Peaks in the heights players stood at, plus layers of map objects for floors nobody visited.
+- **Building outline.** On each floor, the occupancy of the map objects is closed and its holes are filled.
+- **Walls.** Runs of collinear objects become wall segments. A doorway is cut wherever a player's path crossed the wall.
+- **Walkable area.** Every position a player stood on, across all rounds.
+
+The browser draws each floor as a blueprint texture with low cut-away walls in 3D. Floors above yours are hidden and floors below are faded. A whole match adds about 40 KB to a shared report, because the objects are stored once per match.
+
 ### Analysis engine
 
 For every round, `analyzeMatch` detects these moments for the chosen player:
@@ -129,7 +140,7 @@ The responses are validated and merged into the report. If the model returns inv
 ## Limitations
 
 - Movement reconstruction is reverse-engineered and can mislabel players in chaotic rounds. Aim is judged from outcomes (kills, headshots, duels), not from crosshair data, which replays don't expose in a usable way.
-- The 3D map is drawn from player positions, not from game geometry. No game assets are used.
+- Floor plans are rebuilt from replay data, not from game geometry, and no game assets are used. Solid (indestructible) walls between objects are inferred, so some rooms are drawn open. Stairs and outdoor terrain are only shown where players walked.
 - Replay formats change between Siege seasons. Header and kill-feed parsing covers Y7S2 and later, which r6-dissect also supports.
 
 ## Credits

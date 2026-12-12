@@ -1,5 +1,5 @@
 import type { FeedbackEvent, MatchData, ReplayPlayer, RoundData } from "../types.ts";
-import { buildTracks, extractPawns } from "./movement.ts";
+import { buildTracks, extractMapObjects, extractPawns } from "./movement.ts";
 import { operatorName, parseRec, type RawRound } from "./parse.ts";
 
 interface ClockModel {
@@ -93,7 +93,14 @@ export function parseRound(bytes: Uint8Array, file = "round.rec", opts: { moveme
 
   let tracks: RoundData["tracks"] = [];
   let trackQuality: RoundData["trackQuality"] = "none";
+  let mapObjects: number[] | undefined;
   if (opts.movement !== false) {
+    try {
+      mapObjects = extractMapObjects(raw.data!);
+      if (mapObjects.length === 0) mapObjects = undefined;
+    } catch {
+      mapObjects = undefined;
+    }
     try {
       const data = raw.data!;
       // Replication section precedes the first event-stream clock reading (after prep start).
@@ -145,6 +152,7 @@ export function parseRound(bytes: Uint8Array, file = "round.rec", opts: { moveme
     duration: clock.roundEnd,
     tracks,
     trackQuality,
+    mapObjects,
   };
 }
 
@@ -160,7 +168,10 @@ export function buildMatch(rounds: RoundData[]): MatchData {
       players.set(p.key, { key: p.key, username: p.username, teamIndex: prev?.teamIndex ?? p.teamIndex });
     }
   }
+  // Map objects are identical in every round of a map: keep one copy on the match.
+  const mapObjects = sorted.reduce<number[] | undefined>((best, r) => (r.mapObjects && r.mapObjects.length > (best?.length ?? 0) ? r.mapObjects : best), undefined);
   return {
+    mapObjects,
     matchId: first?.matchId ?? "",
     map: first?.map ?? "Unknown",
     gameMode: first?.gameMode ?? "Bomb",
@@ -169,7 +180,7 @@ export function buildMatch(rounds: RoundData[]): MatchData {
     timestamp: first?.timestamp ?? "",
     recordingPlayer: first?.recordingPlayer,
     teamNames: [first?.teams[0].name ?? "Team A", first?.teams[1].name ?? "Team B"],
-    rounds: sorted,
+    rounds: sorted.map(({ mapObjects: _drop, ...r }) => r),
     players: [...players.values()],
   };
 }

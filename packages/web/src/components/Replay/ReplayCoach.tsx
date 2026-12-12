@@ -1,10 +1,12 @@
-import { positionAt, type CoachReport, type MatchData, type Moment } from "@r6coach/core";
+import { buildFloorPlan, floorAt, positionAt, type CoachReport, type FloorPlan, type MatchData, type Moment } from "@r6coach/core";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
   Eye,
+  Layers,
+  Map as MapIcon,
   Pause,
   Play,
   RotateCcw,
@@ -37,6 +39,9 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
   const [flyTo, setFlyTo] = useState<SceneProps["flyTo"]>(null);
   const dismissed = useRef(new Set<string>());
   const prevT = useRef(-3);
+  const plan = useMemo(() => buildFloorPlan(match), [match]);
+  const [floorMode, setFloorMode] = useState<"auto" | "all" | number>("auto");
+  const [topDown, setTopDown] = useState(false);
 
   const focusKey = report.focus.key;
   const me = round?.players.find((p) => p.key === focusKey || p.username === report.focus.username);
@@ -119,6 +124,10 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
 
   if (!round) return null;
   const hasTracks = round.tracks.length > 0;
+  const myTrack = round.tracks.find((x) => x.username === me?.username);
+  const myPos = myTrack ? positionAt(myTrack, t) : undefined;
+  const autoFloor = plan && myPos ? floorAt(plan, myPos.z) : null;
+  const activeFloor = !plan ? null : floorMode === "auto" ? autoFloor : floorMode === "all" ? null : floorMode;
   const nextMoment = report.moments.find((m) => m.roundIndex > roundIndex || (m.roundIndex === roundIndex && m.t > (active?.t ?? t) + 0.01));
 
   return (
@@ -136,8 +145,14 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
                 follow={follow}
                 flyTo={flyTo}
                 onTick={onTick}
+                plan={plan}
+                activeFloor={activeFloor}
+                topDown={topDown}
               />
             </Suspense>
+            {plan && (
+              <FloorPanel plan={plan} mode={floorMode} active={activeFloor} topDown={topDown} onMode={setFloorMode} onTopDown={setTopDown} />
+            )}
             <Hud round={round} t={t} focusName={me?.username} roundLength={roundLength} />
             {!hasTracks && (
               <div className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 rounded-xl border border-warn/30 bg-ink-950/85 px-4 py-3 text-center text-sm text-ink-200">
@@ -227,6 +242,56 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
         dismissed.current.add(m.id);
         openMoment(m);
       }} />
+    </div>
+  );
+}
+
+function FloorPanel({
+  plan,
+  mode,
+  active,
+  topDown,
+  onMode,
+  onTopDown,
+}: {
+  plan: FloorPlan;
+  mode: "auto" | "all" | number;
+  active: number | null;
+  topDown: boolean;
+  onMode: (m: "auto" | "all" | number) => void;
+  onTopDown: (v: boolean) => void;
+}) {
+  const btn = (on: boolean) =>
+    `w-full rounded-md px-2 py-1 text-left font-mono text-[11px] transition ${on ? "bg-signal/15 text-signal" : "text-ink-300 hover:bg-ink-700/70 hover:text-ink-100"}`;
+  return (
+    <div className="absolute right-3 top-3 z-10 w-[104px] space-y-2 sm:right-4 sm:top-4">
+      <div className="flex overflow-hidden rounded-lg border hairline bg-ink-950/80 backdrop-blur">
+        {[false, true].map((v) => (
+          <button
+            key={String(v)}
+            onClick={() => onTopDown(v)}
+            className={`flex flex-1 items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition ${topDown === v ? "bg-ink-600 text-ink-100" : "text-ink-400 hover:text-ink-100"}`}
+            aria-pressed={topDown === v}
+          >
+            {v ? <MapIcon className="h-3 w-3" /> : <Layers className="h-3 w-3" />}
+            {v ? "2D" : "3D"}
+          </button>
+        ))}
+      </div>
+      <div className="rounded-lg border hairline bg-ink-950/80 p-1 backdrop-blur">
+        <div className="px-2 pb-1 pt-0.5 text-[9px] uppercase tracking-[0.18em] text-ink-400">Floor</div>
+        <button className={btn(mode === "auto")} onClick={() => onMode("auto")} title="Show the floor you are on">
+          Auto{mode === "auto" && active !== null ? <span className="text-ink-400"> · {plan.floors[active].label}</span> : null}
+        </button>
+        {[...plan.floors].reverse().map((f) => (
+          <button key={f.index} className={btn(mode === f.index)} onClick={() => onMode(f.index)}>
+            {f.label}
+          </button>
+        ))}
+        <button className={btn(mode === "all")} onClick={() => onMode("all")}>
+          All
+        </button>
+      </div>
     </div>
   );
 }

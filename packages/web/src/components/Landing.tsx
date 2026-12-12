@@ -7,7 +7,7 @@ const FEATURES = [
   {
     icon: Box,
     title: "3D tactical replay",
-    text: "Every operator's path rebuilt from the replay's movement packets, with kills, trades and the objective on a 3D timeline.",
+    text: "The map's floor plan and every operator's path rebuilt from the replay itself, in 3D or as a top-down 2D plan, floor by floor.",
   },
   {
     icon: Brain,

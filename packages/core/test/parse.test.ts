@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { analyzeMatch, buildMatch, parseRound } from "../src/index.ts";
+import { analyzeMatch, buildFloorPlan, buildMatch, detectFloors, parseRound, wallSegments } from "../src/index.ts";
 import { TimeMap } from "../src/rec/movement.ts";
 import { zstdFrameLength } from "../src/rec/decompress.ts";
 
@@ -57,3 +57,36 @@ test("analysis produces scores and moments", { skip: samples.length === 0 }, () 
     assert.ok(report.overall >= 0 && report.overall <= 100);
   }
 });
+
+test("wallSegments joins collinear objects and cuts doorways where players crossed", () => {
+  // five panels along y = 2, x = 0..8 (gap of 2 m between x = 4 and 6)
+  const objs = [0, 1, 2, 4, 6].map((x) => [x, 2, 0, 0, 0]);
+  const solid = wallSegments(objs);
+  assert.equal(solid.length, 4, "one joined wall");
+  assert.ok(Math.abs(solid[0] - -0.45) < 0.01 && Math.abs(solid[2] - 6.45) < 0.01);
+  // a player walks through x = 3
+  const cut = wallSegments(objs, [3, 0, 3, 4]);
+  assert.equal(cut.length, 8, "split in two by the doorway");
+});
+
+test("detectFloors finds storeys from standing heights", () => {
+  const h = [...Array(300).fill(0), ...Array(200).fill(4.4), ...Array(80).fill(-3.6), 1.5, 2.2, 3.1];
+  const f = detectFloors(h, []);
+  assert.deepEqual(f.map((z) => Math.round(z * 10) / 10), [-3.6, 0, 4.4]);
+});
+
+for (const file of samples) {
+  test(`rebuilds a floor plan from ${file}`, () => {
+    const round = parseRound(new Uint8Array(readFileSync(join(samplesDir, file))), file);
+    assert.ok((round.mapObjects?.length ?? 0) / 5 > 1000, "static map objects extracted");
+    const match = buildMatch([round]);
+    assert.ok(match.mapObjects && !("mapObjects" in match.rounds[0]), "objects kept once per match");
+    const plan = buildFloorPlan(match)!;
+    assert.ok(plan.floors.length >= 2, "several floors");
+    for (const f of plan.floors) {
+      assert.ok(f.top > f.z);
+      assert.ok(f.footprint.some((v) => v === 1), `${f.label} has a footprint`);
+    }
+    assert.ok(plan.floors.some((f) => f.walls.length / 4 > 40), "walls found");
+  });
+}

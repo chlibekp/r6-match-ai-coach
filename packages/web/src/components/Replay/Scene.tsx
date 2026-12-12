@@ -1,10 +1,11 @@
-import { estimateObjective, positionAt, type MatchData, type Moment, type RoundData } from "@r6coach/core";
+import { estimateObjective, floorAt, positionAt, type FloorPlan, type MatchData, type Moment, type RoundData } from "@r6coach/core";
 import { Grid, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { FOCUS_COLOR, TEAM_COLORS, TONE } from "../../lib/format.ts";
+import { FloorPlanLayer, planBounds } from "./FloorPlanLayer.tsx";
 
 /** Siege world (x, y, z-up) → three.js (x, y-up, z). */
 export const toV3 = (p: { x: number; y: number; z: number }, out = new THREE.Vector3()) => out.set(p.x, p.z, -p.y);
@@ -30,12 +31,20 @@ export interface SceneProps {
     screenX?: number;
   } | null;
   onTick: (t: number) => void;
+  /** Floor plan rebuilt from the replay, if any. */
+  plan: FloorPlan | null;
+  /** Floor shown solid; null shows every floor. */
+  activeFloor: number | null;
+  /** Top-down 2D plan camera. */
+  topDown: boolean;
 }
 
 /** World-space anchor a DOM label follows. Written by actors every frame, read by LabelProjector. */
 interface Anchor {
   pos: THREE.Vector3;
   visible: boolean;
+  /** Label opacity (players on other floors are dimmed). */
+  opacity?: number;
 }
 type Anchors = MutableRefObject<Map<string, Anchor>>;
 
@@ -136,7 +145,7 @@ function LabelProjector({ anchors, els }: { anchors: Anchors; els: MutableRefObj
       const scale = THREE.MathUtils.clamp(42 / camera.position.distanceTo(a.pos), 0.55, 1.25);
       el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
       el.style.zIndex = String(Math.round((1 - v.z) * 10000));
-      el.style.opacity = "1";
+      el.style.opacity = String(a.opacity ?? 1);
     }
   });
   return null;
@@ -153,6 +162,9 @@ function SceneContent({
   onTick,
   objective,
   anchors,
+  plan,
+  activeFloor,
+  topDown,
 }: SceneProps & { objective: ReturnType<typeof estimateObjective>; anchors: Anchors }) {
   const controls = useRef<OrbitControlsImpl>(null);
   const bounds = useMemo(() => computeBounds(match), [match]);
@@ -174,13 +186,16 @@ function SceneContent({
 
   // Fly animation
   const fly = useRef<{ target: THREE.Vector3; cam: THREE.Vector3 } | null>(null);
+  const topDownRef = useRef(topDown);
+  topDownRef.current = topDown;
   useEffect(() => {
     if (!flyTo || !controls.current) return;
     const target = toV3(flyTo.target);
     const offset = camera.position.clone().sub(controls.current.target);
-    const len = THREE.MathUtils.clamp(offset.length(), 14, 34);
+    const len = THREE.MathUtils.clamp(offset.length(), 14, topDownRef.current ? 60 : 34);
     offset.setLength(len);
-    if (offset.y < len * 0.45) offset.y = len * 0.6;
+    if (topDownRef.current) offset.set(0, len, 0.001);
+    else if (offset.y < len * 0.45) offset.y = len * 0.6;
     offset.setLength(len);
     if (flyTo.screenX && camera instanceof THREE.PerspectiveCamera) {
       // move the look-at point sideways so the subject sits at screenX
@@ -190,6 +205,41 @@ function SceneContent({
     }
     fly.current = { target, cam: target.clone().add(offset) };
   }, [flyTo, camera]);
+
+  // switch between the 3D orbit view and a top-down 2D plan
+  const viewMounted = useRef(false);
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return;
+    if (!viewMounted.current && !topDown) {
+      viewMounted.current = true;
+      return;
+    }
+    viewMounted.current = true;
+    let target = c.target.clone();
+    const dist = camera.position.distanceTo(target);
+    if (topDown) {
+      // frame the whole building straight from above
+      let len = THREE.MathUtils.clamp(dist * 1.15, 30, 90);
+      const b = plan ? planBounds(plan, activeFloor) : null;
+      if (b && camera instanceof THREE.PerspectiveCamera) {
+        target = new THREE.Vector3((b.minX + b.maxX) / 2, b.z, -(b.minY + b.maxY) / 2);
+        const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        len = (Math.max((b.maxX - b.minX) / camera.aspect, b.maxY - b.minY) / 2 / tan) * 1.12;
+      }
+      fly.current = { target, cam: target.clone().add(new THREE.Vector3(0, len, 0.001)) };
+      // the polar lock is applied once the fly-in ends, so the view settles north-up
+      c.enableRotate = false;
+      c.screenSpacePanning = true;
+    } else {
+      const len = THREE.MathUtils.clamp(dist, 18, 40);
+      fly.current = { target, cam: target.clone().add(new THREE.Vector3(0.45, 0.75, 0.6).normalize().multiplyScalar(len)) };
+      c.minPolarAngle = 0;
+      c.maxPolarAngle = Math.PI * 0.49;
+      c.enableRotate = true;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topDown]);
 
   const lastTick = useRef(0);
   useFrame((_, dt) => {
@@ -201,7 +251,14 @@ function SceneContent({
       if (fly.current) {
         c.target.lerp(fly.current.target, 1 - Math.pow(0.002, dt));
         camera.position.lerp(fly.current.cam, 1 - Math.pow(0.004, dt));
-        if (c.target.distanceTo(fly.current.target) < 0.05 && camera.position.distanceTo(fly.current.cam) < 0.1) fly.current = null;
+        if (c.target.distanceTo(fly.current.target) < 0.05 && camera.position.distanceTo(fly.current.cam) < 0.1) {
+          // snap: near the pole a residual offset would leave the plan rotated
+          c.target.copy(fly.current.target);
+          camera.position.copy(fly.current.cam);
+          c.update();
+          fly.current = null;
+          if (topDownRef.current) c.maxPolarAngle = 0.0001;
+        }
         c.update();
       } else if (follow) {
         const track = round.tracks.find((t) => t.username === focus);
@@ -247,7 +304,7 @@ function SceneContent({
         fadeStrength={1.5}
         infiniteGrid
       />
-      <GhostMap match={match} />
+      {plan ? <FloorPlanLayer plan={plan} active={activeFloor} flat={topDown} /> : <GhostMap match={match} />}
       {objective && <Objective position={objective} anchors={anchors} />}
       {round.tracks.map((track) => {
         const player = round.players.find((p) => p.username === track.username);
@@ -263,6 +320,8 @@ function SceneContent({
             isFocus={isFocus}
             playback={playback}
             anchors={anchors}
+            plan={plan}
+            activeFloor={activeFloor}
           />
         );
       })}
@@ -379,6 +438,8 @@ function PlayerActor({
   isFocus,
   playback,
   anchors,
+  plan,
+  activeFloor,
 }: {
   round: RoundData;
   username: string;
@@ -387,6 +448,8 @@ function PlayerActor({
   isFocus: boolean;
   playback: MutableRefObject<PlaybackRef>;
   anchors: Anchors;
+  plan: FloorPlan | null;
+  activeFloor: number | null;
 }) {
   const track = round.tracks.find((t) => t.username === username)!;
   const deathT = useMemo(() => {
@@ -417,10 +480,35 @@ function PlayerActor({
 
   const deathPos = useMemo(() => (deathT !== undefined ? positionAt(track, deathT) : undefined), [track, deathT]);
 
+  // players on other floors are drawn faint
+  const materials = useRef<THREE.Material[]>([]);
+  const dim = useRef(-1);
+  useEffect(() => {
+    const mats: THREE.Material[] = [];
+    body.current?.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (m && !mats.includes(m)) {
+        m.transparent = true;
+        m.userData.baseOpacity = m.opacity;
+        mats.push(m);
+      }
+    });
+    materials.current = mats;
+    dim.current = -1;
+  }, []);
+
   useFrame(() => {
     const t = playback.current.t;
     const p = positionAt(track, t);
     const alive = deathT === undefined || t < deathT;
+    const other = !!(p && plan && activeFloor !== null && floorAt(plan, p.z) !== activeFloor);
+    const level = other ? 0.22 : 1;
+    if (dim.current !== level) {
+      dim.current = level;
+      for (const m of materials.current) m.opacity = (m.userData.baseOpacity ?? 1) * level;
+      (trail.material as THREE.LineBasicMaterial).opacity = (isFocus ? 0.9 : 0.35) * (other ? 0.4 : 1);
+    }
+    anchor.opacity = other ? 0.3 : 1;
     const visible = !!p && t >= track.samples[0].t - 0.5;
     if (body.current && p) {
       toV3(p, tmp);
