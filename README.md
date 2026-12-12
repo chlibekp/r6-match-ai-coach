@@ -115,6 +115,14 @@ A replay begins with one creation packet for each replicated map object: destruc
 
 The browser draws each floor as a blueprint texture with low cut-away walls in 3D. Floors above yours are hidden and floors below are faded. A whole match adds about 40 KB to a shared report, because the objects are stored once per match.
 
+### Official blueprints
+
+Ubisoft's official blueprints for all 27 maps are bundled in `packages/web/public/blueprints/` as WebP, one image per floor, with wall outlines traced into `walls.json`. The registry `packages/web/src/lib/blueprints.json` lists each map's floors and the building's bounding box. Where a map has a calibration, the replay is drawn on the blueprint: the image is the floor in 2D, and its traced walls stand up as cut-away walls in 3D.
+
+- **Calibration.** A calibration is a similarity transform from world metres to image coordinates: a quarter-turn rotation, a scale and an offset. It is fitted offline by matching player paths against each floor's outline and penalising paths that cross drawn walls. Only Kafe Dostoyevsky gives an unambiguous fit so far, so it is the only calibration shipped.
+- **Align map.** For any other map, this button in the 2D view drops the blueprint under the replay. The plan rebuilt from the replay is drawn faintly over it as a guide. You move, scale and rotate the blueprint until the walls line up. The result is saved per map in the browser, and the copy button exports it so it can be added to the registry.
+- **Blueprint.** This button opens the full blueprint for the current floor, zoomed to the building, on every map.
+
 ### Analysis engine
 
 For every round, `analyzeMatch` detects these moments for the chosen player:
@@ -140,7 +148,7 @@ The responses are validated and merged into the report. If the model returns inv
 ## Limitations
 
 - Movement reconstruction is reverse-engineered and can mislabel players in chaotic rounds. Aim is judged from outcomes (kills, headshots, duels), not from crosshair data, which replays don't expose in a usable way.
-- Floor plans are rebuilt from replay data, not from game geometry, and no game assets are used. Solid (indestructible) walls between objects are inferred, so some rooms are drawn open. Stairs and outdoor terrain are only shown where players walked.
+- Without a blueprint calibration, floor plans are rebuilt from replay data, not from game geometry. Solid (indestructible) walls between objects are inferred, so some rooms are drawn open. Stairs and outdoor terrain are only shown where players walked.
 - Replay formats change between Siege seasons. Header and kill-feed parsing covers Y7S2 and later, which r6-dissect also supports.
 
 ## Credits

@@ -1,0 +1,490 @@
+[
+ {
+  "id": "bank",
+  "name": "Bank",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.2756,
+   0.1044,
+   0.7769,
+   0.9144
+  ]
+ },
+ {
+  "id": "border",
+  "name": "Border",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.2988,
+   0.1389,
+   0.7231,
+   0.8122
+  ]
+ },
+ {
+  "id": "calypso-casino",
+  "name": "Calypso Casino",
+  "aliases": [
+   "Calypso"
+  ],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.4762,
+   0.24,
+   0.7656,
+   0.8867
+  ]
+ },
+ {
+  "id": "chalet",
+  "name": "Chalet",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.2962,
+   0.0356,
+   0.7825,
+   0.9689
+  ]
+ },
+ {
+  "id": "close-quarter",
+  "name": "Close Quarter",
+  "aliases": [
+   "Close Quarters"
+  ],
+  "floors": [
+   "1f",
+   "2f"
+  ],
+  "building": [
+   0.3506,
+   0.0867,
+   0.7144,
+   0.8767
+  ]
+ },
+ {
+  "id": "clubhouse",
+  "name": "Clubhouse",
+  "aliases": [
+   "Club House"
+  ],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.2044,
+   0.0633,
+   0.7956,
+   0.8722
+  ]
+ },
+ {
+  "id": "coastline",
+  "name": "Coastline",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.2656,
+   0.1589,
+   0.6531,
+   0.7456
+  ]
+ },
+ {
+  "id": "consulate",
+  "name": "Consulate",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.0206,
+   0.0389,
+   0.9844,
+   0.9833
+  ]
+ },
+ {
+  "id": "emerald-plains",
+  "name": "Emerald Plains",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.23,
+   0.0556,
+   0.755,
+   0.8522
+  ]
+ },
+ {
+  "id": "favela",
+  "name": "Favela",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "3f",
+   "5f",
+   "roof"
+  ],
+  "building": [
+   0.1912,
+   0.0533,
+   0.6756,
+   0.9544
+  ]
+ },
+ {
+  "id": "fortress",
+  "name": "Fortress",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.5269,
+   0.4256,
+   0.6788,
+   0.6589
+  ]
+ },
+ {
+  "id": "hereford-base",
+  "name": "Hereford Base",
+  "aliases": [
+   "Hereford"
+  ],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.5725,
+   0.5978,
+   0.7012,
+   0.8467
+  ]
+ },
+ {
+  "id": "house",
+  "name": "House",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.0912,
+   0.0522,
+   0.9,
+   0.9744
+  ]
+ },
+ {
+  "id": "kafe-dostoyevsky",
+  "name": "Kafe Dostoyevsky",
+  "aliases": [
+   "Kafe",
+   "Kafe Dostoyevsky"
+  ],
+  "floors": [
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.5675,
+   0.4611,
+   0.7281,
+   0.6567
+  ],
+  "calib": [
+   0.0035175,
+   -0.0,
+   0.691875,
+   -0.0,
+   -0.0062533,
+   0.5344444
+  ]
+ },
+ {
+  "id": "kanal",
+  "name": "Kanal",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.525,
+   0.4267,
+   0.75,
+   0.6489
+  ]
+ },
+ {
+  "id": "lair",
+  "name": "Lair",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.4531,
+   0.2456,
+   0.7925,
+   0.8756
+  ]
+ },
+ {
+  "id": "nighthaven-labs",
+  "name": "Nighthaven Labs",
+  "aliases": [
+   "Nighthaven",
+   "Nighthaven Labs"
+  ],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.4581,
+   0.2322,
+   0.6981,
+   0.6967
+  ]
+ },
+ {
+  "id": "oregon",
+  "name": "Oregon",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.2331,
+   0.2367,
+   0.6581,
+   0.7822
+  ]
+ },
+ {
+  "id": "outback",
+  "name": "Outback",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.3181,
+   0.2289,
+   0.6881,
+   0.7944
+  ]
+ },
+ {
+  "id": "presidential-plane",
+  "name": "Presidential Plane",
+  "aliases": [
+   "Plane"
+  ],
+  "floors": [
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.4006,
+   0.3433,
+   0.7662,
+   0.8989
+  ]
+ },
+ {
+  "id": "skyscraper",
+  "name": "Skyscraper",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.3544,
+   0.1011,
+   0.8456,
+   0.8756
+  ]
+ },
+ {
+  "id": "stadium-alpha",
+  "name": "Stadium Alpha",
+  "aliases": [
+   "Stadium",
+   "Stadium Alpha"
+  ],
+  "floors": [
+   "roof",
+   "2f",
+   "1f",
+   "b1",
+   ""
+  ],
+  "building": [
+   0.4831,
+   0.3944,
+   0.7188,
+   0.82
+  ]
+ },
+ {
+  "id": "stadium-bravo",
+  "name": "Stadium Bravo",
+  "aliases": [
+   "Stadium Bravo"
+  ],
+  "floors": [
+   "roof",
+   "2f",
+   "1f",
+   "b1"
+  ],
+  "building": [
+   0.475,
+   0.3944,
+   0.9388,
+   0.7856
+  ]
+ },
+ {
+  "id": "theme-park",
+  "name": "Theme Park",
+  "aliases": [
+   "Themepark"
+  ],
+  "floors": [
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.3344,
+   0.2667,
+   0.6838,
+   0.6856
+  ]
+ },
+ {
+  "id": "tower",
+  "name": "Tower",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "3f",
+   "roof"
+  ],
+  "building": [
+   0.195,
+   0.0489,
+   0.9269,
+   0.9722
+  ]
+ },
+ {
+  "id": "villa",
+  "name": "Villa",
+  "aliases": [],
+  "floors": [
+   "b1",
+   "",
+   "1f",
+   "2f",
+   "roof"
+  ],
+  "building": [
+   0.5662,
+   0.1922,
+   0.7669,
+   0.6278
+  ]
+ },
+ {
+  "id": "yacht",
+  "name": "Yacht",
+  "aliases": [],
+  "floors": [
+   "1f",
+   "2f",
+   "3f",
+   "4f",
+   "roof"
+  ],
+  "building": [
+   0.3519,
+   0.4478,
+   0.8375,
+   0.63
+  ]
+ }
+]

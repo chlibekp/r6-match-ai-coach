@@ -5,8 +5,10 @@ import {
   ChevronRight,
   Crosshair,
   Eye,
+  FileImage,
   Layers,
   Map as MapIcon,
+  Move,
   Pause,
   Play,
   RotateCcw,
@@ -20,6 +22,10 @@ import {
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clock, FOCUS_COLOR, TEAM_COLORS, TONE } from "../../lib/format.ts";
 import type { PlaybackRef, SceneProps } from "./Scene.tsx";
+import { blueprintFloorIndex, useBlueprint } from "../../lib/blueprints.ts";
+import { AlignBlueprint } from "./AlignBlueprint.tsx";
+import { planBounds } from "../../lib/plan.ts";
+import { BlueprintViewer } from "./BlueprintViewer.tsx";
 
 const ReplayScene = lazy(() => import("./Scene.tsx").then((m) => ({ default: m.ReplayScene })));
 
@@ -42,6 +48,13 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
   const plan = useMemo(() => buildFloorPlan(match), [match]);
   const [floorMode, setFloorMode] = useState<"auto" | "all" | number>("auto");
   const [topDown, setTopDown] = useState(false);
+  const blueprint = useBlueprint(match.map);
+  const [showBlueprint, setShowBlueprint] = useState(false);
+  const [aligning, setAligning] = useState(false);
+  const worldBounds = useMemo(() => {
+    if (!plan) return null;
+    return planBounds(plan, null);
+  }, [plan]);
 
   const focusKey = report.focus.key;
   const me = round?.players.find((p) => p.key === focusKey || p.username === report.focus.username);
@@ -148,11 +161,45 @@ export function ReplayCoach({ match, report, coachLoading }: { match: MatchData;
                 plan={plan}
                 activeFloor={activeFloor}
                 topDown={topDown}
+                aligning={aligning}
               />
             </Suspense>
             {plan && (
-              <FloorPanel plan={plan} mode={floorMode} active={activeFloor} topDown={topDown} onMode={setFloorMode} onTopDown={setTopDown} />
+              <FloorPanel
+                plan={plan}
+                mode={floorMode}
+                active={activeFloor}
+                topDown={topDown}
+                onMode={setFloorMode}
+                onTopDown={setTopDown}
+                onBlueprint={blueprint ? () => setShowBlueprint(true) : undefined}
+                onAlign={
+                  blueprint && !aligning
+                    ? () => {
+                        setTopDown(true);
+                        setAligning(true);
+                      }
+                    : undefined
+                }
+                aligned={blueprint?.calibSource}
+              />
             )}
+            <AnimatePresence>
+              {aligning && blueprint && worldBounds && <AlignBlueprint bp={blueprint} world={worldBounds} onClose={() => setAligning(false)} />}
+            </AnimatePresence>
+            <AnimatePresence>
+              {showBlueprint && blueprint && (
+                <BlueprintViewer
+                  bp={blueprint}
+                  initial={
+                    plan && (activeFloor ?? autoFloor) !== null
+                      ? blueprintFloorIndex(blueprint, plan.floors[(activeFloor ?? autoFloor)!], (activeFloor ?? autoFloor) === plan.floors.length - 1)
+                      : undefined
+                  }
+                  onClose={() => setShowBlueprint(false)}
+                />
+              )}
+            </AnimatePresence>
             <Hud round={round} t={t} focusName={me?.username} roundLength={roundLength} />
             {!hasTracks && (
               <div className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 rounded-xl border border-warn/30 bg-ink-950/85 px-4 py-3 text-center text-sm text-ink-200">
@@ -253,6 +300,9 @@ function FloorPanel({
   topDown,
   onMode,
   onTopDown,
+  onBlueprint,
+  onAlign,
+  aligned,
 }: {
   plan: FloorPlan;
   mode: "auto" | "all" | number;
@@ -260,6 +310,9 @@ function FloorPanel({
   topDown: boolean;
   onMode: (m: "auto" | "all" | number) => void;
   onTopDown: (v: boolean) => void;
+  onBlueprint?: () => void;
+  onAlign?: () => void;
+  aligned?: "builtin" | "user";
 }) {
   const btn = (on: boolean) =>
     `w-full rounded-md px-2 py-1 text-left font-mono text-[11px] transition ${on ? "bg-signal/15 text-signal" : "text-ink-300 hover:bg-ink-700/70 hover:text-ink-100"}`;
@@ -292,6 +345,26 @@ function FloorPanel({
           All
         </button>
       </div>
+      {onBlueprint && (
+        <button
+          onClick={onBlueprint}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border hairline bg-ink-950/80 py-1.5 text-[11px] font-semibold text-ink-300 backdrop-blur transition hover:text-ink-100"
+          title="Ubisoft's official blueprint for this map"
+        >
+          <FileImage className="h-3 w-3" /> Blueprint
+        </button>
+      )}
+      {onAlign && (
+        <button
+          onClick={onAlign}
+          className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-semibold backdrop-blur transition ${
+            aligned ? "hairline bg-ink-950/80 text-ink-300 hover:text-ink-100" : "border-signal/40 bg-signal/10 text-signal hover:bg-signal/20"
+          }`}
+          title={aligned ? "Adjust how the blueprint sits on the replay" : "Overlay the official blueprint on the replay"}
+        >
+          <Move className="h-3 w-3" /> {aligned ? "Adjust" : "Align map"}
+        </button>
+      )}
     </div>
   );
 }

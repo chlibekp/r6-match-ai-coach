@@ -1,6 +1,8 @@
 import type { FloorPlan, PlanFloor } from "@r6coach/core";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
+import { planBounds } from "../../lib/plan.ts";
+import { blueprintFloorIndex, blueprintUrl, blueprintWalls, imageToWorld, type Blueprint } from "../../lib/blueprints.ts";
 
 /** How a floor is shown: the active floor is solid, floors below are faint, floors above are hidden. */
 export function floorStyle(index: number, active: number | null) {
@@ -107,7 +109,20 @@ function drawFloor(plan: FloorPlan, floor: PlanFloor): HTMLCanvasElement {
   return cv;
 }
 
-function FloorMesh({ plan, floor, active, flat }: { plan: FloorPlan; floor: PlanFloor; active: number | null; flat: boolean }) {
+function FloorMesh({
+  plan,
+  floor,
+  active,
+  flat,
+  ghost = false,
+}: {
+  plan: FloorPlan;
+  floor: PlanFloor;
+  active: number | null;
+  flat: boolean;
+  /** drawn faintly over a blueprint while the user aligns it */
+  ghost?: boolean;
+}) {
   const { texture, planeGeom, planeMat, walls, edges } = useMemo(() => {
     const texture = new THREE.CanvasTexture(drawFloor(plan, floor));
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -170,7 +185,7 @@ function FloorMesh({ plan, floor, active, flat }: { plan: FloorPlan; floor: Plan
   );
 
   const style = floorStyle(floor.index, active);
-  planeMat.opacity = style.plane;
+  planeMat.opacity = ghost ? style.plane * 0.55 : style.plane;
   (walls.material as THREE.MeshStandardMaterial).opacity = style.walls;
   (edges.material as THREE.LineBasicMaterial).opacity = Math.min(1, style.walls * 1.7);
   walls.visible = !flat;
@@ -182,8 +197,8 @@ function FloorMesh({ plan, floor, active, flat }: { plan: FloorPlan; floor: Plan
         geometry={planeGeom}
         material={planeMat}
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[plan.x0 + (plan.cols * plan.cell) / 2, floor.z + 0.02, -(plan.y0 + (plan.rows * plan.cell) / 2)]}
-        renderOrder={1}
+        position={[plan.x0 + (plan.cols * plan.cell) / 2, floor.z + (ghost ? 0.06 : 0.02), -(plan.y0 + (plan.rows * plan.cell) / 2)]}
+        renderOrder={ghost ? 4 : 1}
       />
       <primitive object={walls} />
       <primitive object={edges} />
@@ -191,39 +206,157 @@ function FloorMesh({ plan, floor, active, flat }: { plan: FloorPlan; floor: Plan
   );
 }
 
-/** Bounding box (world x/y) of a floor's footprint, or of all floors. */
-export function planBounds(plan: FloorPlan, floor: number | null) {
-  let minC = Infinity,
-    maxC = -Infinity,
-    minR = Infinity,
-    maxR = -Infinity;
-  for (const f of plan.floors) {
-    if (floor !== null && f.index !== floor) continue;
-    for (let r = 0; r < plan.rows; r++)
-      for (let c = 0; c < plan.cols; c++)
-        if (f.footprint[r * plan.cols + c]) {
-          if (c < minC) minC = c;
-          if (c > maxC) maxC = c;
-          if (r < minR) minR = r;
-          if (r > maxR) maxR = r;
-        }
-  }
-  if (!Number.isFinite(minC)) return null;
-  return {
-    minX: plan.x0 + minC * plan.cell,
-    maxX: plan.x0 + (maxC + 1) * plan.cell,
-    minY: plan.y0 + minR * plan.cell,
-    maxY: plan.y0 + (maxR + 1) * plan.cell,
-    z: floor !== null ? plan.floors[floor].z : plan.floors[0].z,
-  };
+/**
+ * One floor of Ubisoft's official blueprint, placed in world space with the map's calibration.
+ * In 3D, the blueprint's own wall lines are raised into low cut-away walls so the view stays crisp
+ * up close (the images are only ~5–15 px per metre).
+ */
+function BlueprintFloor({
+  url,
+  calib,
+  z,
+  top,
+  walls,
+  visible,
+  flat,
+}: {
+  url: string;
+  calib: number[];
+  z: number;
+  top: number;
+  walls: number[][] | undefined;
+  visible: boolean;
+  flat: boolean;
+}) {
+  const [texture, setTexture] = useState<THREE.Texture | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let tex: THREE.Texture | undefined;
+    new THREE.TextureLoader().load(url, (t) => {
+      tex = t;
+      if (!alive) return t.dispose();
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      setTexture(t);
+    });
+    return () => {
+      alive = false;
+      tex?.dispose();
+    };
+  }, [url]);
+
+  const geom = useMemo(() => {
+    // image corners (normalised u, v from the top-left) → world → three.js (x, height, -y)
+    const corners: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ];
+    const pos: number[] = [];
+    const uv: number[] = [];
+    for (const [u, v] of corners) {
+      const [x, y] = imageToWorld(calib, u, v);
+      pos.push(x, z, -y);
+      uv.push(u, 1 - v);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex([0, 2, 1, 1, 2, 3]);
+    return g;
+  }, [calib, z]);
+  useEffect(() => () => geom.dispose(), [geom]);
+
+  const wallMesh = useMemo(() => {
+    if (!walls || walls.length === 0) return null;
+    const uPerMetre = Math.hypot(calib[0], calib[1]);
+    const wallH = Math.max(0.6, Math.min(WALL_H, top - z - 0.3));
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshStandardMaterial({ color: "#e6eefc", emissive: "#3a4a66", roughness: 0.7, transparent: true, opacity: 0.85 });
+    const mesh = new THREE.InstancedMesh(box, mat, walls.length);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    walls.forEach((w, i) => {
+      const [x1, y1] = imageToWorld(calib, w[0], w[1]);
+      const [x2, y2] = imageToWorld(calib, w[2], w[3]);
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      const thick = Math.max(0.12, Math.min(0.6, w[4] / uPerMetre));
+      q.setFromAxisAngle(up, Math.atan2(y2 - y1, x2 - x1));
+      m.compose(new THREE.Vector3((x1 + x2) / 2, z + wallH / 2, -(y1 + y2) / 2), q, new THREE.Vector3(len + thick, wallH, thick));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.renderOrder = 2;
+    return mesh;
+  }, [walls, calib, z, top]);
+  useEffect(
+    () => () => {
+      if (!wallMesh) return;
+      wallMesh.geometry.dispose();
+      (wallMesh.material as THREE.Material).dispose();
+    },
+    [wallMesh],
+  );
+
+  if (!texture) return null;
+  return (
+    <group visible={visible}>
+      <mesh geometry={geom} renderOrder={1}>
+        <meshBasicMaterial map={texture} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} fog={false} />
+      </mesh>
+      {wallMesh && !flat && <primitive object={wallMesh} />}
+    </group>
+  );
 }
 
-export function FloorPlanLayer({ plan, active, flat }: { plan: FloorPlan; active: number | null; flat: boolean }) {
+export function FloorPlanLayer({
+  plan,
+  active,
+  flat,
+  blueprint,
+  aligning = false,
+}: {
+  plan: FloorPlan;
+  active: number | null;
+  flat: boolean;
+  blueprint?: Blueprint;
+  aligning?: boolean;
+}) {
+  const [walls, setWalls] = useState<number[][][] | undefined>();
+  useEffect(() => {
+    if (!blueprint?.calib) return;
+    let alive = true;
+    blueprintWalls(blueprint).then((w) => alive && setWalls(w));
+    return () => {
+      alive = false;
+    };
+  }, [blueprint]);
+  const top = plan.floors.length - 1;
+  // with all floors shown, the blueprint of the ground floor stands in for the map
+  const ground = plan.floors.reduce((best, f) => (Math.abs(f.z) < Math.abs(plan.floors[best].z) ? f.index : best), 0);
   return (
     <>
-      {plan.floors.map((f) => (
-        <FloorMesh key={f.index} plan={plan} floor={f} active={active} flat={flat} />
-      ))}
+      {plan.floors.map((f) => {
+        const idx = blueprint?.calib ? blueprintFloorIndex(blueprint, f, f.index === top) : undefined;
+        if (blueprint?.calib && idx !== undefined)
+          return (
+            <group key={f.index}>
+              <BlueprintFloor
+                url={blueprintUrl(blueprint, idx)}
+                calib={blueprint.calib}
+                z={f.z + 0.02}
+                top={f.top}
+                walls={walls?.[idx]}
+                flat={flat}
+                visible={active === null ? f.index === ground : f.index === active}
+              />
+              {aligning && <FloorMesh plan={plan} floor={f} active={active} flat ghost />}
+            </group>
+          );
+        return <FloorMesh key={f.index} plan={plan} floor={f} active={active} flat={flat} />;
+      })}
     </>
   );
 }

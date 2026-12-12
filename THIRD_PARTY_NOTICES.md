@@ -30,3 +30,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Map blueprints
+
+`packages/web/public/blueprints/` holds Ubisoft's official Rainbow Six Siege map blueprints,
+downloaded from Ubisoft's public blueprint packs and re-encoded as WebP. They are
+© Ubisoft Entertainment; Rainbow Six Siege and its maps are trademarks of Ubisoft. They are
+included as fan-site material and are not covered by this project's licence. The `walls.json`
+files next to them are wall outlines traced from those images.

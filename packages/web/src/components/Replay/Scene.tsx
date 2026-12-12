@@ -5,7 +5,9 @@ import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { FOCUS_COLOR, TEAM_COLORS, TONE } from "../../lib/format.ts";
-import { FloorPlanLayer, planBounds } from "./FloorPlanLayer.tsx";
+import { FloorPlanLayer } from "./FloorPlanLayer.tsx";
+import { planBounds } from "../../lib/plan.ts";
+import { blueprintBounds, useBlueprint } from "../../lib/blueprints.ts";
 
 /** Siege world (x, y, z-up) → three.js (x, y-up, z). */
 export const toV3 = (p: { x: number; y: number; z: number }, out = new THREE.Vector3()) => out.set(p.x, p.z, -p.y);
@@ -37,6 +39,8 @@ export interface SceneProps {
   activeFloor: number | null;
   /** Top-down 2D plan camera. */
   topDown: boolean;
+  /** The user is lining up the map blueprint: the replay's own plan is drawn faintly on top. */
+  aligning?: boolean;
 }
 
 /** World-space anchor a DOM label follows. Written by actors every frame, read by LabelProjector. */
@@ -165,8 +169,10 @@ function SceneContent({
   plan,
   activeFloor,
   topDown,
+  aligning = false,
 }: SceneProps & { objective: ReturnType<typeof estimateObjective>; anchors: Anchors }) {
   const controls = useRef<OrbitControlsImpl>(null);
+  const blueprint = useBlueprint(match.map);
   const bounds = useMemo(() => computeBounds(match), [match]);
   const floorY = bounds ? bounds.minZ - 0.05 : 0;
   const center = bounds ? new THREE.Vector3((bounds.minX + bounds.maxX) / 2, floorY, -(bounds.minY + bounds.maxY) / 2) : new THREE.Vector3();
@@ -221,7 +227,9 @@ function SceneContent({
     if (topDown) {
       // frame the whole building straight from above
       let len = THREE.MathUtils.clamp(dist * 1.15, 30, 90);
-      const b = plan ? planBounds(plan, activeFloor) : null;
+      const pb = plan ? planBounds(plan, activeFloor) : null;
+      const bb = blueprint ? blueprintBounds(blueprint) : null;
+      const b = bb && pb ? { ...bb, z: pb.z } : pb;
       if (b && camera instanceof THREE.PerspectiveCamera) {
         target = new THREE.Vector3((b.minX + b.maxX) / 2, b.z, -(b.minY + b.maxY) / 2);
         const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -292,6 +300,7 @@ function SceneContent({
         onStart={() => (fly.current = null)}
       />
       <Grid
+        visible={!blueprint?.calib}
         position={[center.x, floorY - 0.02, center.z]}
         args={[400, 400]}
         cellSize={1}
@@ -304,7 +313,7 @@ function SceneContent({
         fadeStrength={1.5}
         infiniteGrid
       />
-      {plan ? <FloorPlanLayer plan={plan} active={activeFloor} flat={topDown} /> : <GhostMap match={match} />}
+      {plan ? <FloorPlanLayer plan={plan} active={activeFloor} flat={topDown} blueprint={blueprint} aligning={aligning} /> : <GhostMap match={match} />}
       {objective && <Objective position={objective} anchors={anchors} />}
       {round.tracks.map((track) => {
         const player = round.players.find((p) => p.username === track.username);
