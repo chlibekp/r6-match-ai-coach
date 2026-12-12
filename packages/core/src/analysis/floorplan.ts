@@ -308,7 +308,19 @@ export function buildFloorPlan(match: MatchData): FloorPlan | null {
     minY = Infinity,
     maxX = -Infinity,
     maxY = -Infinity;
-  for (const p of objects.length >= 20 ? objects.concat(samples) : samples) {
+  // Objects far outside where anyone walked are stray props / skybox actors: keep them out of the bounds.
+  let sx0 = Infinity,
+    sy0 = Infinity,
+    sx1 = -Infinity,
+    sy1 = -Infinity;
+  for (const p of samples) {
+    sx0 = Math.min(sx0, p[0]);
+    sy0 = Math.min(sy0, p[1]);
+    sx1 = Math.max(sx1, p[0]);
+    sy1 = Math.max(sy1, p[1]);
+  }
+  const near = (p: number[]) => samples.length < 200 || (p[0] > sx0 - 15 && p[0] < sx1 + 15 && p[1] > sy0 - 15 && p[1] < sy1 + 15);
+  for (const p of objects.length >= 20 ? objects.filter(near).concat(samples) : samples) {
     minX = Math.min(minX, p[0]);
     minY = Math.min(minY, p[1]);
     maxX = Math.max(maxX, p[0]);
@@ -325,6 +337,7 @@ export function buildFloorPlan(match: MatchData): FloorPlan | null {
     return f;
   };
 
+  const sparse = objects.length < 800 && samples.length > 2000;
   const floors: PlanFloor[] = zs.map((z, index) => {
     const top = zs[index + 1] ?? z + 4;
     const objs = objects.filter((o) => floorOf(o[2], 0.5) === index);
@@ -353,6 +366,13 @@ export function buildFloorPlan(match: MatchData): FloorPlan | null {
     // building outline: close the wall-object mask, fill enclosed rooms
     const closeN = Math.round(2.4 / cell);
     let footprint = objs.length >= 12 ? grid.fillHoles(grid.erode(grid.dilate(objMask, closeN), closeN)) : grid.mask();
+    // Newer builds replicate only a few hundred map objects: the outline then comes mostly from
+    // where players walked (closed so corridors and rooms merge into one floor shape).
+    if (sparse) {
+      const walkN = Math.max(1, Math.round(1.2 / cell));
+      const walked = grid.erode(grid.dilate(walk, walkN), walkN);
+      for (let i = 0; i < footprint.length; i++) footprint[i] = footprint[i] | walked[i];
+    }
     // drop specks: small islands are lone props, not rooms
     footprint = grid.keepLarge(grid.dilate(grid.erode(footprint, 2), 2), Math.round(12 / (cell * cell)));
 

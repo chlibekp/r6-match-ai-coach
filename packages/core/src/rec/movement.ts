@@ -79,6 +79,132 @@ export function extractPawns(data: Uint8Array, limit = data.length): Pawn[] {
   return pawns.slice(0, 14);
 }
 
+/**
+ * Newer builds (seen in Y11S1 pro league replays) use field-selector masks: byte 0 is a group
+ * (pawn updates have the high bit set), byte 1 selects fields — 0x01 = position (3×f32 at +2),
+ * 0x02 = rotation quaternion (after the position and 4 zero bytes, or at +2 when no position is
+ * sent). Pawns are created with mask `FC 1F` in the old layout, and the entity id sits 16 bytes
+ * before the end of the marker (14 in older builds). Returns null when the stream does not look
+ * like this format. Packet `at` values are byte offsets, as with extractPawns.
+ */
+export function extractPawnsFieldMask(data: Uint8Array, limit = data.length): Pawn[] | null {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const matches = scanPatterns(data, [MARKER], 16, limit);
+  const readQuat = (o: number) => {
+    if (o + 16 > data.length) return undefined;
+    const qx = dv.getFloat32(o, true);
+    const qy = dv.getFloat32(o + 4, true);
+    const qz = dv.getFloat32(o + 8, true);
+    const qw = dv.getFloat32(o + 12, true);
+    const norm = qx * qx + qy * qy + qz * qz + qw * qw;
+    if (!(Math.abs(norm - 1) < 0.03) || Math.abs(qx) > 0.05 || Math.abs(qy) > 0.05) return undefined;
+    let yaw = 2 * Math.atan2(qz, qw) + Math.PI / 2;
+    if (yaw > Math.PI) yaw -= 2 * Math.PI;
+    return yaw;
+  };
+  const readPos = (o: number) => {
+    if (o + 12 > data.length) return undefined;
+    const x = dv.getFloat32(o, true);
+    const y = dv.getFloat32(o + 4, true);
+    const z = dv.getFloat32(o + 8, true);
+    if (!(Math.abs(x) < 400 && Math.abs(y) < 400 && Math.abs(z) < 80)) return undefined;
+    if (x === 0 && y === 0 && z === 0) return undefined;
+    return { x, y, z };
+  };
+
+  // Pass 1: pawn creations.
+  const created = new Map<number, number>();
+  for (const m of matches) {
+    const p = m.end;
+    if (data[p] !== 0xfc || data[p + 1] !== 0x1f) continue;
+    if (dv.getUint32(p - 12, true) !== 0) continue;
+    if (!readPos(p + 2) || p + 34 > data.length || dv.getUint32(p + 14, true) !== 0) continue;
+    if (readQuat(p + 18) === undefined) continue;
+    const id = dv.getUint32(p - 16, true);
+    if (!created.has(id)) created.set(id, p);
+  }
+  if (created.size < 2 || created.size > 24) return null;
+
+  // Pass 2: updates of those entities.
+  const byEntity = new Map<number, PawnPacket[]>();
+  for (const m of matches) {
+    const p = m.end;
+    if (p + 18 > data.length) break;
+    const entity = dv.getUint32(p - 16, true);
+    const born = created.get(entity);
+    if (born === undefined || p < born) continue;
+    const m0 = data[p];
+    const m1 = data[p + 1];
+    if (!(m0 & 0x80)) continue;
+    let list = byEntity.get(entity);
+    const prev = list?.[list.length - 1];
+    let pos: { x: number; y: number; z: number } | undefined;
+    let yaw: number | undefined;
+    if (m0 === 0xfc || (m1 & 0x03) === 0x03) {
+      pos = readPos(p + 2);
+      if (pos && p + 34 <= data.length && dv.getUint32(p + 14, true) === 0) yaw = readQuat(p + 18);
+    } else if (m1 & 0x01) {
+      pos = readPos(p + 2);
+    } else if (m1 & 0x02) {
+      yaw = readQuat(p + 2);
+    }
+    if (!pos && (yaw === undefined || !prev)) continue;
+    // Single-packet glitches far away from the last position.
+    if (pos && prev && Math.hypot(pos.x - prev.x, pos.y - prev.y) > 30) continue;
+    const base = pos ?? prev!;
+    if (!list) byEntity.set(entity, (list = []));
+    list.push({ at: p, x: base.x, y: base.y, z: base.z, yaw: yaw ?? prev?.yaw ?? 0 });
+  }
+  const pawns: Pawn[] = [];
+  for (const [entity, packets] of byEntity) {
+    if (packets.length < 25) continue;
+    pawns.push({ entity, packets, first: packets[0].at, last: packets[packets.length - 1].at });
+  }
+  pawns.sort((a, b) => b.packets.length - a.packets.length);
+  return pawns.length >= 2 ? pawns.slice(0, 14) : null;
+}
+
+/**
+ * Newer builds also bind player ids to their pawn entity: the player's 8-byte id is
+ * followed by a short header and the pawn's entity id (`21 02 FF <pawn>`, `39 02 xx 00 FF <pawn>`
+ * or `39 0A xx 00 FF <8 bytes> <pawn>`). Returns player id → pawn entity, by majority vote.
+ */
+export function findPawnBindings(data: Uint8Array, playerIds: bigint[], pawnIds: number[]): Map<bigint, number> {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const pawnSet = new Set(pawnIds);
+  const out = new Map<bigint, number>();
+  for (const pid of playerIds) {
+    if (pid === 0n) continue;
+    const pat = new Uint8Array(8);
+    new DataView(pat.buffer).setBigUint64(0, pid, true);
+    if (pat.filter((b) => b === 0).length > 3) continue; // too weak a pattern
+    const votes = new Map<number, number>();
+    for (const h of scanPatterns(data, [Array.from(pat)])) {
+      const o = h.end;
+      if (o + 21 > data.length) continue;
+      const cands: number[] = [];
+      if (data[o] === 0x21 && data[o + 1] === 0x02 && data[o + 2] === 0xff) cands.push(o + 3);
+      if (data[o] === 0x39 && data[o + 3] === 0x00 && data[o + 4] === 0xff) {
+        if (data[o + 1] === 0x02) cands.push(o + 5);
+        if (data[o + 1] === 0x0a) cands.push(o + 13);
+      }
+      for (const c of cands) {
+        const v = dv.getUint32(c, true);
+        if (pawnSet.has(v)) votes.set(v, (votes.get(v) ?? 0) + 1);
+      }
+    }
+    let best: number | undefined;
+    let bestN = 0;
+    for (const [v, n] of votes) if (n > bestN) [best, bestN] = [v, n];
+    if (best !== undefined) out.set(pid, best);
+  }
+  // One pawn per player: drop contested bindings.
+  const count = new Map<number, number>();
+  for (const v of out.values()) count.set(v, (count.get(v) ?? 0) + 1);
+  for (const [k, v] of out) if (count.get(v)! > 1) out.delete(k);
+  return out;
+}
+
 const CREATE_MARKER = [0x62, 0x73, 0x85, 0xfe];
 
 /**
@@ -88,21 +214,29 @@ const CREATE_MARKER = [0x62, 0x73, 0x85, 0xfe];
  * they trace the building's walls floor by floor, which is enough to draw a floor plan.
  * Returns flat [x, y, z, yaw, tilted] tuples (yaw in radians, tilted = 1 when not upright).
  */
-export function extractMapObjects(data: Uint8Array, limit = Math.min(data.length, 8_000_000)): number[] {
+export function extractMapObjects(data: Uint8Array, limit?: number): number[] {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  // Old builds: 8-byte id + 8 zero bytes, position at +16. Newer builds drop 4 of the zero
+  // bytes (position at +12) and spread creations through the whole interleaved stream.
+  const head = scanPatterns(data, [CREATE_MARKER], 0, Math.min(data.length, 8_000_000)).slice(0, 200);
+  const zeroAt12 = head.filter((m) => m.end + 16 <= data.length && dv.getUint32(m.end + 12, true) === 0).length;
+  const legacy = head.length === 0 || zeroAt12 / head.length > 0.8;
+  const posAt = legacy ? 16 : 12;
+  const stop = limit ?? (legacy ? Math.min(data.length, 8_000_000) : data.length);
   const out: number[] = [];
   const seen = new Set<string>();
-  for (const m of scanPatterns(data, [CREATE_MARKER], 0, limit)) {
-    const p = m.end;
-    if (p + 44 > data.length) break;
-    const x = dv.getFloat32(p + 16, true);
-    const y = dv.getFloat32(p + 20, true);
-    const z = dv.getFloat32(p + 24, true);
+  for (const m of scanPatterns(data, [CREATE_MARKER], 0, stop)) {
+    const p = m.end + posAt;
+    if (p + 28 > data.length) break;
+    const x = dv.getFloat32(p, true);
+    const y = dv.getFloat32(p + 4, true);
+    const z = dv.getFloat32(p + 8, true);
     if (!(Math.abs(x) < 500 && Math.abs(y) < 500 && Math.abs(z) < 100)) continue;
-    const qx = dv.getFloat32(p + 28, true);
-    const qy = dv.getFloat32(p + 32, true);
-    const qz = dv.getFloat32(p + 36, true);
-    const qw = dv.getFloat32(p + 40, true);
+    if (x === 0 && y === 0 && z === 0) continue;
+    const qx = dv.getFloat32(p + 12, true);
+    const qy = dv.getFloat32(p + 16, true);
+    const qz = dv.getFloat32(p + 20, true);
+    const qw = dv.getFloat32(p + 24, true);
     if (!(Math.abs(qx * qx + qy * qy + qz * qz + qw * qw - 1) < 0.03)) continue;
     const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
     if (seen.has(key)) continue;
@@ -175,7 +309,9 @@ export function buildTracks(
   deaths: TrackDeath[],
   roundEnd: number,
   prepDuration = 45,
-): { tracks: PlayerTrack[]; quality: "none" | "inferred" } {
+  /** pawns already known to belong to a player (username → pawn) */
+  bound: Map<string, Pawn> = new Map(),
+): { tracks: PlayerTrack[]; quality: "none" | "inferred" | "identified" } {
   if (pawns.length < 2 || players.length === 0) return { tracks: [], quality: "none" };
 
   // 1. Attackers spawn together when the action phase starts: find the densest burst of first appearances.
@@ -199,13 +335,15 @@ export function buildTracks(
   const streamStart = Math.min(...pawns.map((p) => p.first));
   const streamEnd = Math.max(...pawns.map((p) => p.last));
 
-  const attackers = players.filter((p) => p.role === "Attack");
-  const defenders = players.filter((p) => p.role === "Defense");
+  const boundEntities = new Set([...bound.values()].map((p) => p.entity));
+  const attackers = players.filter((p) => p.role === "Attack" && !bound.has(p.username));
+  const defenders = players.filter((p) => p.role === "Defense" && !bound.has(p.username));
+  const free = pawns.filter((p) => !boundEntities.has(p.entity));
 
   // 2. Split pawns by team: burst members are attackers; earlier ones are defenders.
   const isBurst = (p: Pawn) => p.first >= actionStart && p.first <= actionStart + win;
-  let atkPawns = pawns.filter(isBurst);
-  let defPawns = pawns.filter((p) => !isBurst(p));
+  let atkPawns = free.filter(isBurst);
+  let defPawns = free.filter((p) => !isBurst(p));
   // Defenders are inside the building from the start; prefer the longest-lived early pawns.
   defPawns.sort((a, b) => a.first - b.first || b.packets.length - a.packets.length);
   if (atkPawns.length > attackers.length) {
@@ -216,7 +354,7 @@ export function buildTracks(
   atkPawns = atkPawns.slice(0, attackers.length);
 
   // 3. Assign eliminated players: in each team, the k earliest-ending pawns, in death order.
-  const assignment = new Map<string, Pawn>();
+  const assignment = new Map<string, Pawn>(bound);
   const assignTeam = (teamPlayers: TrackPlayer[], teamPawns: Pawn[]) => {
     const names = new Set(teamPlayers.map((p) => p.username));
     const victims = deaths.filter((d) => names.has(d.username)).sort((a, b) => a.t - b.t);
@@ -291,7 +429,8 @@ export function buildTracks(
     }
     if (samples.length > 0) tracks.push({ username, samples });
   }
-  return { tracks, quality: tracks.length > 0 ? "inferred" : "none" };
+  const identified = players.every((p) => bound.has(p.username));
+  return { tracks, quality: tracks.length === 0 ? "none" : identified ? "identified" : "inferred" };
 }
 
 function round2(v: number) {

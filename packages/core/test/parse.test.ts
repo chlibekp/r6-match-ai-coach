@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { analyzeMatch, buildFloorPlan, buildMatch, detectFloors, parseRound, wallSegments } from "../src/index.ts";
-import { TimeMap } from "../src/rec/movement.ts";
+import { TimeMap, extractPawns, extractPawnsFieldMask, findPawnBindings } from "../src/rec/movement.ts";
 import { zstdFrameLength } from "../src/rec/decompress.ts";
 
 const samplesDir = join(import.meta.dirname, "../../../samples");
@@ -20,6 +20,68 @@ test("TimeMap interpolates and stays monotone", () => {
   assert.equal(tm.at(100), 0);
   assert.equal(tm.at(150), 60);
   assert.equal(tm.at(225), 80);
+});
+
+test("reads pawns and player bindings in the Y11 field-mask layout", () => {
+  const out: number[] = new Array(32).fill(0);
+  const u32 = (v: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v, true);
+    out.push(...b);
+  };
+  const f32 = (...vs: number[]) => {
+    for (const v of vs) {
+      const b = new Uint8Array(4);
+      new DataView(b.buffer).setFloat32(0, v, true);
+      out.push(...b);
+    }
+  };
+  const header = (id: number) => {
+    u32(id);
+    out.push(0, 0, 0, 0, 0x12, 0x34, 0, 0, 0x60, 0x73, 0x85, 0xfe);
+  };
+  const pawns = [0xf026a53d, 0xf026806a];
+  pawns.forEach((id, k) => {
+    header(id);
+    out.push(0xfc, 0x1f);
+    f32(k * 10, 5, 0.1);
+    out.push(0, 0, 0, 0);
+    f32(0, 0, 0, 1);
+  });
+  for (let i = 0; i < 40; i++)
+    pawns.forEach((id, k) => {
+      header(id);
+      if (i % 3 === 2) {
+        out.push(0xb8, 0x02); // rotation only
+        f32(0, 0, Math.sin(0.4), Math.cos(0.4));
+      } else {
+        out.push(0xb0, i % 3 === 0 ? 0x03 : 0x01);
+        f32(k * 10 + i * 0.1, 5, 0.1);
+        if (i % 3 === 0) {
+          out.push(0, 0, 0, 0);
+          f32(0, 0, 0, 1);
+        }
+      }
+      out.push(0x30, 0x30, 0x30, 0x30);
+    });
+  // roster: player id followed by `21 02 FF <pawn>`
+  const playerId = 0x446f89d3f4f16457n;
+  const pid = new Uint8Array(8);
+  new DataView(pid.buffer).setBigUint64(0, playerId, true);
+  out.push(...pid, 0x21, 0x02, 0xff);
+  u32(pawns[1]);
+  out.push(...new Array(32).fill(0));
+  const data = new Uint8Array(out);
+
+  assert.equal(extractPawns(data).length, 0, "old extractor ignores the new layout");
+  const found = extractPawnsFieldMask(data);
+  assert.ok(found);
+  assert.equal(found.length, 2);
+  const second = found.find((p) => p.entity === pawns[1])!;
+  assert.equal(second.packets.length, 41);
+  assert.ok(Math.abs(second.packets[40].x - 13.9) < 1e-3);
+  assert.ok(second.packets.some((p) => Math.abs(p.yaw - (0.8 + Math.PI / 2)) < 1e-3), "rotation-only packets update the heading");
+  assert.equal(findPawnBindings(data, [playerId], pawns).get(playerId), pawns[1]);
 });
 
 test("zstdFrameLength walks a raw block frame", () => {

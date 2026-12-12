@@ -1,5 +1,5 @@
 import type { FeedbackEvent, MatchData, ReplayPlayer, RoundData } from "../types.ts";
-import { buildTracks, extractMapObjects, extractPawns } from "./movement.ts";
+import { buildTracks, extractMapObjects, extractPawns, extractPawnsFieldMask, findPawnBindings, type Pawn } from "./movement.ts";
 import { operatorName, parseRec, type RawRound } from "./parse.ts";
 
 interface ClockModel {
@@ -44,7 +44,7 @@ export function buildClock(raw: RawRound): ClockModel {
   const ref = elapsed[actionIdx] - 1; // first action reading is 1s after the start
   const prepDuration = actionIdx > 0 ? Math.max(5, elapsed[actionIdx] - elapsed[0]) : 45;
   const roundEnd = Math.max(1, elapsed[endIdx] - ref);
-  const tAt = (offset: number) => {
+  const lastTick = (offset: number) => {
     // binary search last tick with at <= offset
     let lo = 0;
     let hi = ticks.length - 1;
@@ -56,6 +56,10 @@ export function buildClock(raw: RawRound): ClockModel {
         lo = mid + 1;
       } else hi = mid - 1;
     }
+    return idx;
+  };
+  const tAt = (offset: number) => {
+    const idx = lastTick(offset);
     if (idx < 0) return -prepDuration;
     return elapsed[idx] - ref;
   };
@@ -69,15 +73,17 @@ export function parseRound(bytes: Uint8Array, file = "round.rec", opts: { moveme
   const clock = buildClock(raw);
 
   const recording = raw.players.find((p) => p.id === raw.recordingPlayerId && p.id !== 0n) ??
-    raw.players.find((p) => p.profileId && p.profileId === raw.recordingProfileId);
+    raw.players.find((p) => /[1-9a-f]/i.test(p.profileId) && p.profileId === raw.recordingProfileId);
 
+  // LAN / local builds (pro league) store an all-zero profile id for everyone: key by name then.
+  const validProfile = (id: string) => !!id && /[1-9a-f]/i.test(id) && raw.players.filter((q) => q.profileId === id).length === 1;
   const players: ReplayPlayer[] = raw.players.map((p) => {
     const op = operatorName(p.operatorId);
     const teamRole = raw.teams[p.teamIndex].role;
     return {
-      key: p.profileId || p.username,
+      key: validProfile(p.profileId) ? p.profileId : p.username,
       username: p.username,
-      profileId: p.profileId || undefined,
+      profileId: validProfile(p.profileId) ? p.profileId : undefined,
       teamIndex: p.teamIndex,
       operator: op,
       role: teamRole ?? "Recruit",
@@ -103,9 +109,6 @@ export function parseRound(bytes: Uint8Array, file = "round.rec", opts: { moveme
     }
     try {
       const data = raw.data!;
-      // Replication section precedes the first event-stream clock reading (after prep start).
-      const firstClock = raw.clock.find((c) => c.secs > 0)?.at ?? data.length;
-      const pawns = extractPawns(data, Math.min(data.length, firstClock));
       const deaths = feedback
         .filter((f) => f.type === "Kill" || f.type === "Death")
         .map((f) => ({
@@ -114,15 +117,30 @@ export function parseRound(bytes: Uint8Array, file = "round.rec", opts: { moveme
           t: f.t,
         }))
         .filter((d) => d.username);
-      const built = buildTracks(
-        pawns,
-        players
-          .filter((p) => p.role === "Attack" || p.role === "Defense")
-          .map((p) => ({ username: p.username, teamIndex: p.teamIndex, role: p.role as "Attack" | "Defense" })),
-        deaths,
-        clock.roundEnd,
-        clock.prepDuration,
-      );
+      const trackPlayers = players
+        .filter((p) => p.role === "Attack" || p.role === "Defense")
+        .map((p) => ({
+          username: p.username,
+          teamIndex: p.teamIndex,
+          role: p.role as "Attack" | "Defense",
+        }));
+      // The replication section precedes the event stream's clock. Newer builds emit one stray
+      // clock reading at the very start, so use the first reading of the dense clock run.
+      const ticks = raw.clock.filter((c) => c.secs > 0);
+      const mainClock = ticks.find((c, i) => ticks[i + 1] && ticks[i + 1].at - c.at < 1_000_000)?.at ?? data.length;
+      const limit = Math.min(data.length, mainClock);
+      let pawns = extractPawns(data, limit);
+      const bound = new Map<string, Pawn>();
+      if (pawns.length < 2) {
+        pawns = extractPawnsFieldMask(data, limit) ?? [];
+        const byEntity = new Map(pawns.map((p) => [p.entity, p]));
+        const bindings = findPawnBindings(data, raw.players.map((p) => p.id), pawns.map((p) => p.entity));
+        for (const p of raw.players) {
+          const pawn = byEntity.get(bindings.get(p.id) ?? -1);
+          if (pawn && trackPlayers.some((t) => t.username === p.username)) bound.set(p.username, pawn);
+        }
+      }
+      const built = buildTracks(pawns, trackPlayers, deaths, clock.roundEnd, clock.prepDuration, bound);
       tracks = built.tracks;
       trackQuality = built.quality;
     } catch {
@@ -168,8 +186,21 @@ export function buildMatch(rounds: RoundData[]): MatchData {
       players.set(p.key, { key: p.key, username: p.username, teamIndex: prev?.teamIndex ?? p.teamIndex });
     }
   }
-  // Map objects are identical in every round of a map: keep one copy on the match.
-  const mapObjects = sorted.reduce<number[] | undefined>((best, r) => (r.mapObjects && r.mapObjects.length > (best?.length ?? 0) ? r.mapObjects : best), undefined);
+  // Map objects repeat in every round of a map (older builds send the whole set each round,
+  // newer ones a varying subset): keep one deduplicated union on the match.
+  let mapObjects: number[] | undefined;
+  const seenObj = new Set<string>();
+  for (const r of sorted) {
+    const o = r.mapObjects;
+    if (!o) continue;
+    mapObjects ??= [];
+    for (let i = 0; i + 4 < o.length; i += 5) {
+      const key = `${Math.round(o[i] * 10)},${Math.round(o[i + 1] * 10)},${Math.round(o[i + 2] * 10)}`;
+      if (seenObj.has(key)) continue;
+      seenObj.add(key);
+      mapObjects.push(o[i], o[i + 1], o[i + 2], o[i + 3], o[i + 4]);
+    }
+  }
   return {
     mapObjects,
     matchId: first?.matchId ?? "",
