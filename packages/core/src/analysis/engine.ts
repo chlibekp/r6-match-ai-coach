@@ -11,6 +11,8 @@ import {
 } from "./types.ts";
 
 const TRADE_WINDOW = 5;
+/** Rough chance to win a 1vN (index N), used so a lost 1v4 doesn't count like a lost 1v1. */
+const CLUTCH_ODDS = [1, 0.5, 0.22, 0.08, 0.03, 0.01];
 
 interface Death {
   victim: string;
@@ -74,6 +76,8 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
   const rounds: PlayerRoundSummary[] = [];
   const movement = { distance: 0, alive: 0, moving: 0, rounds: 0, runningDeaths: 0, staticDeaths: 0, floorsSum: 0 };
   const teamplay = { nearestSum: 0, nearestN: 0 };
+  const aliveShare = { sum: 0, n: 0 };
+  const clutchDelta: number[] = [];
   let crossfireDeaths = 0;
   let isolatedDeaths = 0;
   let roamDeaths = 0;
@@ -117,7 +121,10 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
       const aliveMates = teammates.filter((u) => alive(u, d.t));
       if (aliveMates.length === 0 && alive(name, d.t)) {
         const vs = enemies.filter((u) => alive(u, d.t)).length;
-        if (vs > 0) clutch = { vs, won };
+        if (vs > 0) {
+          clutch = { vs, won };
+          clutchDelta.push((won ? 1 : 0) - CLUTCH_ODDS[Math.min(vs, 5)]);
+        }
         break;
       }
     }
@@ -128,6 +135,8 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
     const kost = myKills.length > 0 || survived || tradedDeath || planted || defused;
     const prof = movementProfile(myTrack, myDeath ? myDeath.t : roundEnd);
 
+    aliveShare.sum += roundEnd > 0 ? Math.min(1, Math.max(0, (myDeath ? myDeath.t : roundEnd) / roundEnd)) : 1;
+    aliveShare.n++;
     if (prof) {
       movement.distance += prof.distance;
       movement.alive += prof.aliveTime;
@@ -190,14 +199,15 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
         }
         for (const u of aliveEnemies) {
           const p = positionAt(track(u), t);
-          if (p && dist(p, myPos) < 14) enemiesNear++;
+          // close and on the same floor: enemies through a wall or a floor away don't make a crossfire
+          if (p && dist(p, myPos) < 9 && Math.abs(p.z - myPos.z) < 2.2) enemiesNear++;
         }
         if (nearestMate !== undefined) {
           facts.push(`Nearest teammate was ${Math.round(nearestMate)} m away.`);
           teamplay.nearestSum += Math.min(nearestMate, 40);
           teamplay.nearestN++;
         }
-        if (enemiesNear > 0) facts.push(`${enemiesNear} enemy operator(s) were within 14 m.`);
+        if (enemiesNear > 0) facts.push(`${enemiesNear} enemy operator(s) were within 9 m on your floor.`);
         if (objective && role === "Defense") facts.push(`You were ${Math.round(dist(myPos, objective))} m from your objective.`);
       }
       const speed = avgSpeed(myTrack, t - 2, t);
@@ -209,6 +219,14 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
       else facts.push("Your death was not traded.");
       const killerPos = myDeath.killer ? positionAt(track(myDeath.killer), t) : undefined;
       if (myPos && killerPos) facts.push(`Killer distance: ${Math.round(dist(myPos, killerPos))} m.`);
+
+      // Stats count every death that fits, whichever moment is shown for it.
+      const crossfire = enemiesNear >= 2 && !tradedDeath;
+      const isolated = !tradedDeath && nearestMate !== undefined && nearestMate > 15;
+      if (crossfire) crossfireDeaths++;
+      if (isolated) isolatedDeaths++;
+      if (speed !== undefined && speed > 4.2) movement.runningDeaths++;
+      else if (heldFor > 20) movement.staticDeaths++;
 
       const onObjective = round.feedback.some(
         (f) => (f.type === "PlantStart" || f.type === "DefuseStart") && f.username === name && t - f.t >= 0 && t - f.t <= 8,
@@ -240,8 +258,7 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
               ? "Don't take the first duel alone. Clear with a drone first, swing with a teammate ready to trade, or use utility to isolate the angle."
               : "Avoid giving the entry pick: play an angle where the attacker must swing into you, and fall back after you've been droned instead of re-peeking.",
         });
-      } else if (enemiesNear >= 2 && !tradedDeath) {
-        crossfireDeaths++;
+      } else if (crossfire) {
         pushDeath({
           kind: "crossfire-death",
           tone: "mistake",
@@ -251,15 +268,14 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
           explanation: `${enemiesNear} enemies were within close range when you died, so you were fighting more than one angle at once.`,
           advice: "Isolate one angle at a time: slice the pie from cover, use utility to deny the second angle, or wait for a teammate so you can trade.",
         });
-      } else if (!tradedDeath && nearestMate !== undefined && nearestMate > 15) {
-        isolatedDeaths++;
+      } else if (isolated) {
         pushDeath({
           kind: "isolated-death",
           tone: "mistake",
           skill: "teamplay",
           weight: -6,
           title: "Isolated, nobody could trade",
-          explanation: `Your closest teammate was ${Math.round(nearestMate)} m away, too far to punish the enemy who killed you.`,
+          explanation: `Your closest teammate was ${Math.round(nearestMate ?? 0)} m away, too far to punish the enemy who killed you.`,
           advice: "Stay within trade distance (roughly one room or 10 m) of a teammate when you take fights, or tell your team before you play alone.",
         });
       } else if (
@@ -281,7 +297,6 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
           advice: "Roam to buy time, not frags: take one engagement, then rotate back toward site before the attackers can collapse on you.",
         });
       } else if (speed !== undefined && speed > 4.2) {
-        movement.runningDeaths++;
         pushDeath({
           kind: "running-death",
           tone: "warning",
@@ -292,7 +307,6 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
           advice: "Slow down and walk through doorways or hallways that might be watched. Sprint only through space you know is clear.",
         });
       } else if (heldFor > 20) {
-        movement.staticDeaths++;
         pushDeath({
           kind: "static-death",
           tone: "warning",
@@ -477,11 +491,16 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
   // ------------------------------------------------------------------ skills
   const lowSample = rounds.length < 3;
   const openingDuels = stats.openingKills + stats.openingDeaths;
+  // Duels won: every kill and every death is one gunfight.
+  const duelWin = kills + deaths > 0 ? kills / (kills + deaths) : 0.5;
+  // Headshot % from a handful of kills is noise: pull it toward a typical 45% with 6 pseudo-kills.
+  const hsAdj = (headshots + 0.45 * 6) / (kills + 6);
   const aimScore =
     100 *
-    (0.38 * norm(stats.headshotPct, 0.1, 0.65) +
-      0.42 * norm(stats.kpr, 0.15, 1.3) +
-      0.2 * (openingDuels ? stats.openingKills / openingDuels : 0.5));
+    (0.25 * norm(hsAdj, 0.25, 0.65) +
+      0.3 * norm(stats.kpr, 0.15, 1.1) +
+      0.3 * norm(duelWin, 0.25, 0.65) +
+      0.15 * (openingDuels ? stats.openingKills / openingDuels : 0.5));
 
   let movementScore: number;
   const movementMetrics: SkillScore["metrics"] = [];
@@ -493,7 +512,11 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
     const deathsWithTrack = Math.max(1, rounds.filter((r) => r.died && r.hasTrack).length);
     const badDeaths = (movement.runningDeaths + movement.staticDeaths) / deathsWithTrack;
     const verticality = norm(movement.floorsSum / movement.rounds, 1, 2.5);
-    movementScore = 100 * (0.45 * activity + 0.35 * (1 - norm(badDeaths, 0, 0.6)) + 0.2 * verticality);
+    // Avoiding obvious mistakes is not enough for a top grade: how fights ended counts too,
+    // since positioning decides who sees whom first.
+    const raw = 100 * (0.3 * activity + 0.3 * (1 - norm(badDeaths, 0, 0.5)) + 0.1 * verticality + 0.3 * norm(duelWin, 0.2, 0.6));
+    const conf = movement.rounds / (movement.rounds + 3);
+    movementScore = 50 + (raw - 50) * conf;
     movementMetrics.push(
       { label: "Time moving", value: pct(movingPct) },
       { label: "Distance / round", value: `${stats.avgDistancePerRound ?? 0} m` },
@@ -517,14 +540,16 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
   const avgNearest = teamplay.nearestN ? teamplay.nearestSum / teamplay.nearestN : undefined;
   const teamplayScore =
     100 *
-    (0.4 * norm(stats.tradedDeaths / deathsN, 0, 0.6) +
-      0.35 * norm(stats.tradeKills / n, 0, 0.35) +
-      0.25 * (1 - norm(isolatedDeaths / deathsN, 0, 0.6)));
+    // a few deaths say little about trading habits: pull toward a typical 30% with 3 pseudo-deaths
+    (0.35 * norm((stats.tradedDeaths + 0.3 * 3) / (stats.deaths + 3), 0, 0.5) +
+      0.25 * norm(stats.tradeKills / n, 0, 0.3) +
+      0.2 * (avgNearest === undefined ? 0.5 : 1 - norm(avgNearest, 8, 25)) +
+      0.2 * (1 - norm(isolatedDeaths / deathsN, 0, 0.6)));
 
-  const survivalScore = 100 * (0.7 * norm(stats.survivalPct, 0.15, 0.7) + 0.3 * norm(stats.kd, 0.4, 1.8));
-  const clutchScore = stats.clutchesPlayed
-    ? 100 * (0.35 + 0.65 * (stats.clutchesWon / stats.clutchesPlayed))
-    : 50;
+  const avgAlive = aliveShare.n ? aliveShare.sum / aliveShare.n : 0.5;
+  const survivalScore = 100 * (0.5 * norm(stats.survivalPct, 0.15, 0.6) + 0.25 * norm(stats.kd, 0.4, 1.6) + 0.25 * norm(avgAlive, 0.4, 0.9));
+  // Clutches against the odds: 50 = as expected, a won 1v3 near the top, a lost 1v3 barely moves it.
+  const clutchScore = clutchDelta.length ? 50 + 50 * (clutchDelta.reduce((s, d) => s + d, 0) / clutchDelta.length) : 50;
 
   const skill = (key: SkillKey, score: number, summary: string, metrics: SkillScore["metrics"], low = lowSample): SkillScore => {
     const s = Math.round(clamp(score, 5, 99));
@@ -541,6 +566,7 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
       [
         { label: "Headshot %", value: pct(stats.headshotPct) },
         { label: "Kills / round", value: stats.kpr.toFixed(2) },
+        { label: "Duels won", value: pct(duelWin) },
         { label: "Opening duels", value: `${stats.openingKills}W / ${stats.openingDeaths}L` },
       ],
     ),
@@ -590,7 +616,7 @@ export function analyzeMatch(match: MatchData, opts: AnalyzeOptions = {}): Coach
       clutchScore,
       stats.clutchesPlayed ? `Won ${stats.clutchesWon} of ${stats.clutchesPlayed} clutch situations.` : "No clutch situations this match.",
       [{ label: "Clutches", value: `${stats.clutchesWon}/${stats.clutchesPlayed}` }],
-      stats.clutchesPlayed === 0,
+      stats.clutchesPlayed < 2,
     ),
   ];
 
